@@ -1,0 +1,7 @@
+HFpEF_output/
+STRING_cache/
+*.rds
+*.RData
+.Rhistory
+.RData
+EOF
