@@ -63,7 +63,7 @@ for (nm in names(ttopList)) {
   background <- unique(res$gene)
   up <- res$gene[res$p.adj < padj_cut & res$diff >= fc_cut]
   down <- res$gene[res$p.adj < padj_cut & res$diff <= -fc_cut]
-  ora_list[[nm]] <- list(Up   = run_ora(up, background), Down = run_ora(down, background))
+  ora_list[[nm]] <- list(Up = run_ora(up, background), Down = run_ora(down, background))
   input_summary[[nm]] <- data.frame(contrast = nm, n_background = length(background), n_up = length(up), n_down = length(down))
 }
 saveRDS(ora_list, file.path(out_dir, "ora_list.rds"))

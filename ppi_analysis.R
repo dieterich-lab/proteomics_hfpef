@@ -23,8 +23,8 @@ output          <- "HFpEF_output"    # same folder as the main script
 species_id      <- 10090             # 10090 = mouse, 9606 = human
 string_ver      <- "12.0"
 score_cut       <- 700               # STRING combined_score threshold (700 = high confidence)
-scoring_method <- "pval"  # "bum" | "pval" | "padj"
-bum_fdr_cut <- 0.05
+scoring_method <- "bum"  # "bum" | "pval" | "padj"
+bum_fdr_cut <- 0.1
 pval_cut <- 0.05
 padj_cut <- 0.05
 ppi_backend <- "caprinim"            # "string" | "caprinim"
@@ -108,7 +108,10 @@ calculate_node_scores <- function(network, stats, method = c("bum", "pval", "pad
     method,
     bum = {
       bum <- fitBumModel(pvals, plot = FALSE, starts = 10)
-      scoreNodes(network = network, fb = bum, fdr = cutoff)
+      sc <- scoreNodes(network = network, fb = bum, fdr = cutoff)
+      na_padj <- is.na(padj)
+      sc[na_padj] <- pmin(sc[na_padj], -1) 
+      sc
     },
     pval = {log10(cutoff) - log10(pvals)},
     padj = {log10(cutoff) - log10(padj)}
@@ -188,7 +191,7 @@ bg_ppi <- switch(
   caprinim = load_caprinim_ppi(
     file_csv_gz = caprinim_file,
     genes = all_genes,
-    tiers = c("Tier-1", "Tier-2")
+    tiers = c("Tier-1", "Tier-2", "Tier-3")
   ),
   stop("Unknown PPI backend")
 )
@@ -306,11 +309,11 @@ for (nm in names(bionet_list)) {
   backend_info <- if (ppi_backend == "string") {
     paste0("STRING v", string_ver, " | Score >= ", score_cut)
   } else {
-    "CAPRINIM | Tier-1 + Tier-2"
+    "CAPRINIM | Tier-1 + Tier-2 + Tier-3"
   }
   
   mtext(
-    paste0(backend_info, " | BioNet FDR = ", fdr_cut),
+    paste0(backend_info, " | BioNet FDR = ", scoring_cutoff),
     side = 3,
     line = 0.5,
     cex = 0.85,

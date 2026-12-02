@@ -1,22 +1,24 @@
 library(clusterProfiler)
 library(ggplot2)
+library(stringr)
 
 ## ======================= settings =======================
 output        <- "HFpEF_output"    # same folder as the main script
 species       <- "mouse"           # "mouse" or "human"
 ont           <- "BP"              # GO ontology: "BP", "MF" or "CC"
-padj_cut      <- 0.05              # significance cutoff (0.25 is sometimes used for exploratory work)
+padj_cut      <- 0.05              # significance cutoff
 min_gs        <- 10                # gene-set size limits
 max_gs        <- 500
 
-## automatic pathway selection for the summary plot (up- and down-regulated pathways are chosen separately)
-n_up_paths    <- 12                # pathways higher in HFD to show
-n_down_paths  <- 12                # pathways lower in HFD to show
+## automatic pathway selection for the summary heatmap
+n_up_paths    <- 12                # top pathways higher in HFD to show
+n_down_paths  <- 12                # top pathways lower in HFD to show
 min_contrasts <- 2                 # a pathway must be significant in at least this many contrasts
-jaccard_cut   <- 0.5               # drop a pathway if its core genes overlap > this with a higher-ranked one (within the same direction)
-exclude_regex <- NULL              # e.g. "keratin|keratinocyte|epiderm|cornif" to drop keratin-driven terms
+jaccard_cut   <- 0.5               # drop a pathway if its core genes overlap > this with a higher-ranked one
+exclude_regex <- "keratin|keratinocyte|epiderm|cornif|skin"  # set to NULL to keep all terms
+only_sig_tile <- TRUE              # TRUE: color significant tiles only (cleaner); FALSE: show all NES values
 time_levels   <- c("Day 3", "Week 1", "Week 5", "Week 9")
-tissue_levels <- c("LV", "RV", "AT")   # top to bottom
+tissue_levels <- c("LV", "RV", "AT")
 
 out_dir <- file.path(output, "GSEA")
 dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
@@ -29,15 +31,14 @@ if (species == "mouse") {
 
 load(file.path(output, "ttopList.RData"))   # -> ttopList
 
-## ======================= GSEA =======================
-## ranked list: sign(log2FC) * -log10(P)
+## ======================= 1. GSEA computation =======================
 make_ranks <- function(res) {
   res <- res[!is.na(res$p.adj), ]
-  g <- sub(";.*", "", res$gene_symbol)       # protein group with several genes: keep the first
+  g <- sub(";.*", "", res$gene_symbol)
   d <- data.frame(gene = g, stat = res$t)
   d <- d[!is.na(d$gene) & nzchar(d$gene) & is.finite(d$stat), ]
   d <- d[order(-abs(d$stat)), ]
-  d <- d[!duplicated(d$gene), ]              # duplicated gene names: keep the strongest
+  d <- d[!duplicated(d$gene), ]
   sort(setNames(d$stat, d$gene), decreasing = TRUE)
 }
 
@@ -53,15 +54,15 @@ for (nm in names(ttopList)) {
 }
 saveRDS(gsea_list, file.path(out_dir, "gsea_list.rds"))
 
-## ======================= tables =======================
+## ======================= 2. save summary tables =======================
 summ <- do.call(rbind, lapply(names(gsea_list), function(nm) {
   x <- gsea_list[[nm]]
   r <- if (is.null(x)) data.frame() else x@result
   data.frame(contrast = nm,
              n_ranked = length(make_ranks(ttopList[[nm]])),
              n_sig = sum(r$p.adjust < padj_cut),
-             n_pos = sum(r$p.adjust < padj_cut & r$NES > 0),   # higher in HFD
-             n_neg = sum(r$p.adjust < padj_cut & r$NES < 0))   # lower in HFD
+             n_pos = sum(r$p.adjust < padj_cut & r$NES > 0),
+             n_neg = sum(r$p.adjust < padj_cut & r$NES < 0))
 }))
 print(summ)
 write.csv(summ, file.path(out_dir, "GSEA_summary.csv"), row.names = FALSE)
@@ -74,29 +75,7 @@ all_res <- do.call(rbind, lapply(names(gsea_list), function(nm) {
 }))
 write.csv(all_res, file.path(out_dir, "GSEA_all_results.csv"), row.names = FALSE)
 
-## ======================= per-contrast dotplots =======================
-graphics.off()
-pdf(file.path(out_dir, "GSEA_dotplots.pdf"), width = 7, height = 7, useDingbats = FALSE)
-for (nm in summ$contrast[summ$n_sig > 0]) {
-  x <- gsea_list[[nm]]
-  x@result <- x@result[x@result$p.adjust < padj_cut, ]      # significant sets only
-  print(dotplot(x, showCategory = 10, split = ".sign", font.size = 8) +
-          facet_grid(. ~ .sign) + ggtitle(gsub("_", " ", nm)))
-}
-dev.off()
-
-for (nm in summ$contrast[summ$n_sig > 0]) {
-  cat("\n==", nm, "==\n")
-  r <- gsea_list[[nm]]@result
-  print(head(r[r$p.adjust < padj_cut, c("Description", "NES", "setSize", "p.adjust")], 15), row.names = FALSE)
-}
-
-## ======================= automatic pathway selection =======================
-## 1) candidates: significant in >= min_contrasts contrasts
-## 2) direction: "up" if the pathway is significant mostly with NES > 0, "down" if mostly with NES < 0
-## 3) within each direction: rank by number of significant contrasts, then by strongest |NES|,
-##    remove redundant GO terms (core-gene overlap > jaccard_cut with a higher-ranked term), keep the top n
-## 4) rows: up pathways first (strongest at the top), then down pathways (strongest at the bottom)
+## ======================= 3. non-redundant pathway selection =======================
 sig <- all_res[all_res$p.adjust < padj_cut, ]
 if (!is.null(exclude_regex)) sig <- sig[!grepl(exclude_regex, sig$Description, ignore.case = TRUE), ]
 if (nrow(sig) == 0) stop("No significant gene sets at padj_cut = ", padj_cut)
@@ -136,39 +115,43 @@ row_order <- c(names(sort(mean_nes[keep_up],   decreasing = TRUE)),
 sel <- cand[match(row_order, cand$ID), ]
 sel$mean_NES <- as.numeric(mean_nes[row_order])
 write.csv(sel, file.path(out_dir, "GSEA_selected_pathways.csv"), row.names = FALSE)
-print(sel[, c("Description", "direction", "n_sig", "n_up", "n_down", "mean_NES")], row.names = FALSE)
 
-## ======================= summary dotplot =======================
-d$tissue <- factor(toupper(sub("^HFD_([A-Za-z]+)_.*", "\\1", d$contrast)), levels = rev(tissue_levels))                      # ggplot y axis runs bottom -> top
-d$time   <- sub("^HFD_[A-Za-z]+_((Day|Week)_[0-9]+)_vs.*", "\\1", d$contrast)
-d$time   <- factor(gsub("_", " ", d$time), levels = time_levels)
-d$Description <- factor(d$Description, levels = sel$Description)     # strips top -> bottom in sel order
-d$sig <- d$p.adjust < padj_cut
+## ======================= 4. faceted time-course NES heatmap =======================
+d$tissue <- factor(toupper(sub("^HFD_([A-Za-z]+)_.*", "\\1", d$contrast)), levels = tissue_levels)
+d$time   <- factor(gsub("_", " ", sub("^HFD_[A-Za-z]+_((Day|Week)_[0-9]+)_vs.*", "\\1", d$contrast)),
+                   levels = time_levels)
+# Reverse sel$Description so the strongest up-regulated pathways appear at the top of the y-axis
+d$Description <- factor(d$Description, levels = rev(sel$Description))
 
-p <- ggplot(d, aes(time, tissue, fill = NES, size = -log10(p.adjust), alpha = sig)) +
-  geom_point(shape = 21, colour = "grey25", stroke = 0.3) +
-  facet_grid(Description ~ ., switch = "y", labeller = label_wrap_gen(width = 24)) +
+d$sig_label <- ifelse(d$p.adjust < 0.001, "***",
+                      ifelse(d$p.adjust < 0.01,  "**",
+                             ifelse(d$p.adjust < padj_cut, "*", "")))
+
+# Optionally mask non-significant tiles as NA (white background) to match the previous clean look
+d$NES_plot <- if (only_sig_tile) ifelse(d$p.adjust < padj_cut, d$NES, NA_real_) else d$NES
+
+theme_c <- theme_classic(base_size = 8) +
+  theme(strip.background = element_blank(),
+        strip.text = element_text(face = "bold", size = 8.5),
+        axis.text = element_text(colour = "black"))
+
+p_heatmap <- ggplot(d, aes(x = time, y = Description, fill = NES_plot)) +
+  geom_tile(colour = "white", linewidth = 0.5) +
+  geom_text(aes(label = sig_label), size = 2.8, vjust = 0.75, colour = "black") +
+  facet_grid(. ~ tissue) +
   scale_fill_gradient2(low = "#3C5488", mid = "white", high = "#E64B35", midpoint = 0,
-                       limits = c(-3, 3), oob = scales::squish, name = "NES") +
-  scale_size_continuous(range = c(1, 5), name = expression(-log[10]~adj.~italic(P))) +
-  scale_alpha_manual(values = c(`FALSE` = 0.35, `TRUE` = 1), guide = "none") +
-  labs(x = NULL, y = NULL,
-       caption = paste0("HFD vs. control. NES > 0 (red): higher in HFD; NES < 0 (blue): lower in HFD.\n",
-                        "Faded points: adj. P >= ", padj_cut, ". Pathways significant in >= ", min_contrasts,
-                        " contrasts; redundant terms removed.\nGSEA on GO:", ont,
-                        ", ranked by limma moderated t-statistic.")) +
-  theme_classic(base_size = 7) +
-  theme(axis.text = element_text(colour = "black", size = 7),
-        axis.line = element_blank(),
-        strip.placement = "outside",
-        strip.background = element_blank(),
-        strip.text.y.left = element_text(angle = 0, hjust = 1, size = 6.5, face = "bold"),
-        panel.border = element_rect(colour = "grey60", fill = NA, linewidth = 0.3),
-        panel.grid.major = element_line(colour = "grey92", linewidth = 0.25),
-        panel.spacing.y = unit(1.5, "pt"),
-        plot.caption = element_text(hjust = 0, size = 6),
-        plot.caption.position = "plot")
+                       limits = c(-3, 3), oob = scales::squish, na.value = "white",
+                       name = "NES\n(HFD vs Ctrl)") +
+  scale_y_discrete(labels = function(x) str_wrap(x, width = 44)) +
+  labs(title = paste0("GSEA Time-Course Dynamics across Tissues (GO:", ont, ")"),
+       subtitle = "* adj. P < 0.05, ** < 0.01, *** < 0.001 (ranked by limma moderated t-statistic)",
+       x = NULL, y = NULL) +
+  theme_c +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        panel.spacing = unit(0.4, "lines"))
 
-fig_h <- max(3, 0.55 * length(keep) + 1.2)                           # height follows the number of pathways
-ggsave(file.path(out_dir, "GSEA_summary_dotplot.pdf"), p, width = 4.8, height = fig_h, useDingbats = FALSE)
-print(p)
+fig_h <- max(4.5, 0.28 * length(keep) + 1.5)
+pdf(file.path(out_dir, "GSEA_summary_heatmap.pdf"), width = 9.5, height = fig_h, useDingbats = FALSE)
+print(p_heatmap)
+dev.off()
+print(p_heatmap)
