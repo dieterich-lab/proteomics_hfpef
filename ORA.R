@@ -98,35 +98,185 @@ write.csv(sig, file.path(out_dir, "ORA_significant_results.csv"), row.names = FA
 
 
 
-## ======================= per-contrast dotplots =======================
-graphics.off()
-pdf(file.path(out_dir, "ORA_dotplots.pdf"), width = 7, height = 7, useDingbats = FALSE)
-for (nm in names(ora_list)) {
-  up <- ora_list[[nm]]$Up
-  down <- ora_list[[nm]]$Down
-  x <- if (!is.null(up)) up else down
-  if (is.null(x)) next
-  r <- all_res[
-    all_res$contrast == nm &
-      !is.na(all_res$p.adjust) &
-      all_res$p.adjust < padj_cut, ]
-  if (nrow(r) == 0) next
-  r$.sign <- factor(r$direction, levels = c("Up", "Down"))
-  # Prevent duplicated GO IDs across directions
-  r$ID <- paste(r$ID, r$direction, sep = "|")
-  x@result <- r
-  print(
-    enrichplot::dotplot(
-      x,
-      showCategory = 10,
-      split = ".sign",
-      font.size = 8
-    ) +
-      facet_grid(. ~ .sign, drop = FALSE) +
-      ggtitle(gsub("_", " ", nm))
-  )
+## ======================= ORA comparison across tissues =======================
+n_show <- 12L
+tissues <- c("LV", "RV", "AT")
+times <- c("Day 3", "Week 1", "Week 5", "Week 9")
+
+r <- all_res
+r <- r[is.finite(r$p.adjust) & !is.na(r$geneID), , drop = FALSE]
+
+# 从 HFD_at_Day_3_vs_ctrl_at_Day_3 等名称提取组织和时间
+lhs <- sub("_vs_.*$", "", r$contrast)
+r$tissue <- factor(toupper(sub("^HFD_([^_]+)_.*$", "\\1", lhs)),
+                   levels = tissues)
+r$time <- factor(gsub("_", " ", sub("^HFD_[^_]+_", "", lhs)),
+                 levels = times)
+
+if (anyNA(r$tissue) || anyNA(r$time))
+  stop("Some contrast names could not be matched to tissue or time.")
+
+ratio <- function(x) {
+  parts <- strsplit(as.character(x), "/", fixed = TRUE)
+  vapply(parts, function(z) as.numeric(z[1]) / as.numeric(z[2]), numeric(1))
 }
-dev.off()
+
+r$gene_ratio <- ratio(r$GeneRatio)
+r$FE <- r$gene_ratio / ratio(r$BgRatio)
+r$key <- paste(r$ID, r$direction, sep = "|")
+
+# 候选条目只需在至少一个对比中显著
+s <- r[r$p.adjust < padj_cut, , drop = FALSE]
+if (!is.null(exclude_regex))
+  s <- s[!grepl(exclude_regex, s$Description, ignore.case = TRUE), , drop = FALSE]
+if (!nrow(s)) stop("No significant GO terms.")
+
+# 按最强单次富集排序；同方向内按命中基因的 Jaccard 相似度去冗余
+s <- s[order(s$p.adjust, -s$FE, s$key), , drop = FALSE]
+cand <- s[!duplicated(s$key), , drop = FALSE]
+hits <- lapply(split(s$geneID, s$key), function(x) {
+  unique(unlist(strsplit(as.character(x), "/", fixed = TRUE), use.names = FALSE))
+})
+
+nonredundant <- function(keys) {
+  kept <- character()
+  for (key in keys) {
+    overlap <- vapply(kept, function(k) {
+      length(intersect(hits[[key]], hits[[k]])) /
+        length(union(hits[[key]], hits[[k]]))
+    }, numeric(1))
+    if (all(overlap < jaccard_cut)) kept <- c(kept, key)
+  }
+  kept
+}
+
+up   <- nonredundant(cand$key[cand$direction == "Up"])
+down <- nonredundant(cand$key[cand$direction == "Down"])
+
+# 按候选数比例分配；两个方向都有显著结果时，各至少展示一条
+n <- min(n_show, length(up) + length(down))
+n_up <- round(n * length(up) / (length(up) + length(down)))
+if (length(up) && length(down) && n >= 2L)
+  n_up <- max(1L, min(n - 1L, n_up))
+
+keep <- c(head(up, n_up), head(down, n - n_up))
+sel_plot <- cand[match(keep, cand$key), , drop = FALSE]
+message(sprintf("Selected Up %d/%d, Down %d/%d",
+                n_up, length(up), n - n_up, length(down)))
+
+# 入选之后，取回三个组织的全部可用结果，包括未显著的结果
+d <- r[r$key %in% keep, , drop = FALSE]
+d$key <- factor(d$key, levels = rev(keep))
+d$status <- ifelse(d$p.adjust < padj_cut, "Significant", "Above cutoff")
+d$log_p <- -log10(pmax(d$p.adjust, .Machine$double.xmin))
+
+row_labels <- setNames(
+  paste0(ifelse(sel_plot$direction == "Up", "[UP] ", "[DOWN] "),
+         vapply(sel_plot$Description, function(x) {
+           paste(strwrap(x, width = 43), collapse = "\n")
+         }, character(1))),
+  sel_plot$key
+)
+
+# 只在这里计算一次范围，所有组织、所有页面共用
+color_limits <- c(0, max(d$log_p))
+size_limits  <- c(0, max(d$gene_ratio))
+
+plot_time <- function(tm) {
+  counts <- input_summary
+  
+  # 与火山图 make_volcano() 使用相同的计数规则
+  stopifnot(all(counts$contrast %in% names(ttopList)))
+  
+  count_proteins <- function(nm, direction) {
+    x <- ttopList[[nm]]
+    sum(!is.na(x$p.adj) & x$expression == direction, na.rm = TRUE)
+  }
+  
+  # 对所有显著 GO 条目计数，在挑选作图通路之前统计
+  count_go <- function(nm, direction) {
+    hit <- all_res$contrast == nm &
+      all_res$direction == direction &
+      !is.na(all_res$p.adjust) &
+      all_res$p.adjust < padj_cut
+    
+    length(unique(all_res$ID[hit]))
+  }
+  
+  counts$protein_up   <- vapply(counts$contrast, count_proteins, integer(1), "Up")
+  counts$protein_down <- vapply(counts$contrast, count_proteins, integer(1), "Down")
+  counts$go_up        <- vapply(counts$contrast, count_go, integer(1), "Up")
+  counts$go_down      <- vapply(counts$contrast, count_go, integer(1), "Down")
+  
+  # 从 contrast 名称匹配组织和时间，避免按行顺序贴标签
+  lhs <- sub("_vs_.*$", "", counts$contrast)
+  counts$tissue <- toupper(sub("^HFD_([^_]+)_.*$", "\\1", lhs))
+  counts$time <- gsub("_", " ", sub("^HFD_[^_]+_", "", lhs))
+  
+  tissue_labels <- function(tm) {
+    z <- counts[counts$time == tm, , drop = FALSE]
+    stopifnot(!anyDuplicated(z$tissue), all(tissues %in% z$tissue))
+    z <- z[match(tissues, z$tissue), , drop = FALSE]
+    
+    setNames(
+      sprintf("%s\nUp: %d Down: %d", z$tissue, z$protein_up, z$protein_down),
+      z$tissue
+    )
+  }
+  z <- d[d$time == tm, , drop = FALSE]
+  
+  ggplot(z, aes(x = tissue, y = key)) +
+    geom_point(
+      aes(
+        size = gene_ratio,
+        fill = ifelse(status == "Significant", log_p, NA_real_),
+        colour = status
+      ),
+      shape = 21, stroke = 0.6
+    ) +
+    scale_x_discrete(limits = tissues, labels = tissue_labels(tm), drop = FALSE, position = "top") +
+    scale_y_discrete(limits = rev(keep), labels = row_labels, drop = FALSE) +
+    scale_fill_gradient(
+      low = "#A98BC7", high = "#54278F",
+      limits = color_limits,
+      na.value = "transparent",
+      name = expression(-log[10]("BH-adjusted P"))
+    ) +
+    scale_size_area(
+      limits = size_limits, max_size = 8,
+      labels = scales::label_percent(accuracy = 1),
+      name = "Gene ratio"
+    ) +
+    scale_colour_manual(
+      values = c("Significant" = "black", "Above cutoff" = "grey80"),
+      guide = "none"
+    ) +
+    labs(
+      title = paste("GO enrichment across tissues —", tm),
+      subtitle = "below: Number of significant proteins",
+      x = NULL, y = NULL,
+      caption = sprintf(
+        "Filled: BH-adjusted P < %g. Open: BH-adjusted P >= %g. Blank: no ORA result.",
+        padj_cut, padj_cut
+      )
+    ) +
+    theme_minimal(base_size = 11) +
+    theme(
+      panel.grid.minor = element_blank(),
+      panel.grid.major = element_line(colour = "grey91", linewidth = 0.3),
+      axis.text.x = element_text(face = "bold", colour = "black"),
+      axis.text.y = element_text(colour = "black"),
+      plot.caption = element_text(hjust = 0, size = 8),
+      legend.position = "right"
+    )
+}
+
+pdf(file.path(out_dir, "ORA_tissue_comparison.pdf"),
+    width = 9, height = max(4.5, 2.5 + 0.5 * length(keep)),
+    useDingbats = FALSE)
+tryCatch({
+  for (tm in times) print(plot_time(tm))
+}, finally = dev.off())
 
 
 
@@ -184,79 +334,84 @@ sel <- cand[match(keep, cand$path_id), ]
 write.csv(sel, file.path(out_dir, "ORA_selected_pathways.csv"), row.names = FALSE)
 
 
-## ======================= summary dotplot =======================
-d <- all_res[all_res$path_id %in% keep, ]
-d$tissue <- factor(toupper(sub("^HFD_([A-Za-z]+)_.*", "\\1", d$contrast)), levels = rev(tissue_levels))
-d$time <- sub("^HFD_[A-Za-z]+_((Day|Week)_[0-9]+)_vs.*", "\\1", d$contrast)
-d$time <- factor(gsub("_", " ", d$time), levels = time_levels)
-d$pathway <- factor(
-  paste0(d$Description, " (", d$direction, ")"),
-  levels = unique(paste0(sel$Description, " (", sel$direction, ")"))
+## ======================= ORA summary barplot =======================
+n_show <- 5
+n_total <- length(ora_list)
+
+# 每个方向最多展示 5 条，优先选显著对比数最多的通路
+# 对比数相同时，优先选最大富集倍数较高的通路
+d <- sel[order(-sel$n_sig, -sel$max_FE, sel$ID), , drop = FALSE]
+d <- rbind(
+  head(d[d$direction == "Up",   , drop = FALSE], n_show),
+  head(d[d$direction == "Down", , drop = FALSE], n_show)
 )
-d$sig <- d$p.adjust < padj_cut
-d$logP <- -log10(pmax(d$p.adjust, 1e-300))
-p <- ggplot(
-  d,
-  aes(time, tissue, fill = score, size = logP, alpha = sig)
-) +
-  geom_point(shape = 21, colour = "grey25", stroke = 0.3) +
-  facet_grid(
-    pathway ~ .,
-    switch = "y",
-    labeller = label_wrap_gen(width = 24)
+stopifnot(nrow(d) > 0, n_total > 0)
+
+# 左右位置表示方向，条长表示显著对比数
+d$value <- ifelse(d$direction == "Up", d$n_sig, -d$n_sig)
+d$count_label <- sprintf("%d/%d", d$n_sig, n_total)
+d$label_x <- d$value + ifelse(d$value > 0, 0.15, -0.15)
+d$label_hjust <- ifelse(d$value > 0, 0, 1)
+
+# 用 path_id 区分同一 GO 条目在 Up 和 Down 中的结果
+d$path_id <- factor(d$path_id, levels = rev(d$path_id))
+path_labels <- setNames(
+  vapply(d$Description, function(x) {
+    paste(strwrap(x, width = 38), collapse = "\n")
+  }, character(1)),
+  as.character(d$path_id)
+)
+
+max_n <- max(d$n_sig)
+tick_step <- max(1L, ceiling(max_n / 4))
+ticks <- seq(0, max_n, by = tick_step)
+
+p <- ggplot(d, aes(x = value, y = path_id, fill = direction)) +
+  geom_col(width = 0.68, orientation = "y") +
+  geom_vline(xintercept = 0, colour = "grey35", linewidth = 0.4) +
+  geom_text(
+    aes(x = label_x, label = count_label, hjust = label_hjust),
+    size = 3.2, show.legend = FALSE
   ) +
-  scale_fill_gradient2(
-    low = "#3C5488",
-    mid = "white",
-    high = "#E64B35",
-    midpoint = 0,
-    name = "Signed log2(FE)"
+  scale_y_discrete(labels = path_labels) +
+  scale_x_continuous(
+    breaks = sort(unique(c(-ticks, ticks))),
+    labels = abs,
+    limits = c(-max_n - 1.5, max_n + 1.5),
+    expand = expansion(mult = 0.02)
   ) +
-  scale_size_continuous(
-    range = c(1, 5),
-    name = expression(-log[10]~adj.~italic(P))
+  scale_fill_manual(
+    values = c(Down = "#3C5488", Up = "#E64B35"),
+    breaks = c("Down", "Up"),
+    labels = c("Downregulated proteins", "Upregulated proteins"),
+    name = NULL
   ) +
-  scale_alpha_manual(
-    values = c(`FALSE` = 0.35, `TRUE` = 1),
-    guide = "none"
-  ) +
-  scale_x_discrete(drop = FALSE) +
-  scale_y_discrete(drop = FALSE) +
   labs(
-    x = NULL,
+    title = "Recurrently enriched biological processes",
+    subtitle = "High-fat diet versus control",
+    x = "Number of contrasts with significant enrichment",
     y = NULL,
-    caption = paste0(
-      "ORA on GO:", ont, ". HFD vs. control.\n",
-      "Up and down proteins tested separately.\n",
-      "Background: all eligible genes per contrast.\n",
-      "Faded points: adj. P >= ", padj_cut, "."
+    caption = sprintf(
+      "Labels show significant contrasts / all %d contrasts. BH-adjusted P < %g.",
+      n_total, padj_cut
     )
   ) +
-  theme_classic(base_size = 7) +
+  theme_minimal(base_size = 11) +
   theme(
-    axis.text = element_text(colour = "black", size = 7),
-    axis.line = element_blank(),
-    strip.placement = "outside",
-    strip.background = element_blank(),
-    strip.text.y.left = element_text(
-      angle = 0, hjust = 1, size = 6.5, face = "bold"
-    ),
-    panel.border = element_rect(
-      colour = "grey60", fill = NA, linewidth = 0.3
-    ),
-    panel.grid.major = element_line(
-      colour = "grey92", linewidth = 0.25
-    ),
-    panel.spacing.y = unit(1.5, "pt"),
-    plot.caption = element_text(hjust = 0, size = 6)
+    legend.position = "top",
+    legend.justification = "left",
+    panel.grid.major.y = element_blank(),
+    panel.grid.minor = element_blank(),
+    axis.text.y = element_text(colour = "black"),
+    plot.title = element_text(face = "bold"),
+    plot.caption = element_text(hjust = 0, colour = "grey35")
   )
 
-fig_h <- max(3, 0.55 * length(keep) + 1.2)
 ggsave(
-  file.path(out_dir, "ORA_summary_dotplot.pdf"),
-  p,
-  width = 4.8,
-  height = fig_h,
+  file.path(out_dir, "ORA_summary_barplot.pdf"),
+  plot = p,
+  width = 9,
+  height = max(4, 2.2 + 0.55 * nrow(d)),
   useDingbats = FALSE
 )
 print(p)
