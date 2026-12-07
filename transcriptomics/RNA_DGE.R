@@ -23,9 +23,9 @@ prepare_rna <- function(se) {
   y <- y[keep, , keep.lib.sizes = FALSE]
   y <- edgeR::calcNormFactors(y, method = "TMM")
   se <- se[keep, ]
-  colData(se)$condition   <- condition
+  colData(se)$condition <- condition
   colData(se)$librarysize <- y$samples$lib.size
-  colData(se)$normfactor  <- y$samples$norm.factors
+  colData(se)$normfactor <- y$samples$norm.factors
   message("Retained ", nrow(se), " / ", length(keep), " features")
   se
 }
@@ -67,6 +67,9 @@ test_diff_block <- function(se, tests, block = TRUE) {
     SummarizedExperiment::rowData(se)[[paste0(tst, "_p.adj")]] <- stats::p.adjust(fit$p.value[, tst], method = "BH")
     SummarizedExperiment::rowData(se)[[paste0(tst, "_t")]] <- fit$t[, tst]
   }
+  rd <- SummarizedExperiment::rowData(se)
+  id_vec <- rownames(se)
+  SummarizedExperiment::rowData(se)$is_bambu <- grepl("^Bambu", as.character(id_vec))
   SummarizedExperiment::assays(se)[["logcpm"]] <- v$E
   S4Vectors::metadata(se)$within_mouse_correlation <- rho
   S4Vectors::metadata(se)$block <- block
@@ -80,7 +83,7 @@ test_diff_block <- function(se, tests, block = TRUE) {
 library(org.Mm.eg.db)
 # read data
 dir.create(file.path(output_dir, "gene"), recursive = TRUE, showWarnings = FALSE)
-se <- readRDS(file.path(output_dir, "se_gene.rds"))
+se <- readRDS(file.path(output_dir, "gene_se.rds"))
 rowData(se)$gene_symbol <- AnnotationDbi::mapIds(
   org.Mm.eg.db,
   keys = sub("\\.[0-9]+$", "", rowData(se)$gene_id),
@@ -97,8 +100,9 @@ se <- prepare_rna(se)
 se <- test_diff_block(se, tests)
 saveRDS(se, file.path(output_dir, "gene_se.rds"))
 source("visualization.R")
+se <- readRDS(file.path(output_dir, "gene_se.rds"))
 ttopList <- extract_ttop(se)
-plot_volcano(ttopList, file.path(output_dir, "gene/volcano.pdf")) 
+plot_volcano(ttopList, file.path(output_dir, "gene")) 
 
 # read data
 dir.create(file.path(output_dir, "transcript"), recursive = TRUE, showWarnings = FALSE)
@@ -119,5 +123,7 @@ se <- prepare_rna(se)
 se <- test_diff_block(se, tests)
 saveRDS(se, file.path(output_dir, "transcript_se.rds"))
 source("visualization.R")
+se <- readRDS(file.path(output_dir, "transcript_se.rds"))
 ttopList <- extract_ttop(se)
-plot_volcano(ttopList, file.path(output_dir, "transcript/volcano.pdf")) 
+plot_volcano(ttopList, file.path(output_dir, "transcript"), 
+             sublabel_col = "transcript_id", status_col = "is_bambu", status_labels = c("Annotated", "Bambu")) 

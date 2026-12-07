@@ -5,4 +5,6 @@ STRING_cache/
 .Rhistory
 .RData
 *.pdf
+*.csv
+*.tsv
 EOF

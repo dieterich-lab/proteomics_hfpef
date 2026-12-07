@@ -88,7 +88,7 @@ run_wgcna <- function(
     mergeCutHeight = merge_cut,
     pamRespectsDendro = FALSE,
     numericLabels = FALSE,
-    maxBlockSize = 5000,
+    maxBlockSize = 20000,
     saveTOMs = FALSE,
     randomSeed = 42,
     verbose = 2
@@ -112,9 +112,7 @@ run_wgcna <- function(
   # Gene annotation
   idx <- match(colnames(datExpr), rownames(se))
   stopifnot(!anyNA(idx))
-  id_col <- if (assay_name == "vsn") "ProteinGroups" else "gene_id"
-  stopifnot(id_col %in% names(rd))
-  gene_ids <- as.character(rd[[id_col]][idx])
+  gene_ids <- rownames(se)[idx]
   if ("gene_symbol" %in% names(rd)) {
     raw_genes <- sub(";.*", "", as.character(rd$gene_symbol[idx]))
   } else {
@@ -151,10 +149,8 @@ run_wgcna <- function(
   module_table <- module_table[order(module_table$module, -module_table$kME),]
   write.csv(module_table, file.path(out_dir, "module_members.csv"), row.names = FALSE)
   # ======================= 4. GO BP enrichment =======================
-  module_labels <- setNames(
-    paste0(module_order, " (n=", module_sizes[module_order], ")"),
-    module_order
-  )
+  module_labels <- setNames(paste0(module_order, " (n=", module_sizes[module_order], ")"), module_order)
+  res_go <- NULL
   if (run_go) {
     # All genes included in the network
     bg_genes <- unique(module_table$gene)
@@ -222,8 +218,10 @@ run_wgcna <- function(
     module_members = module_table,
     module_colors = module_colors,
     module_eigengenes = ME,
+    module_labels = module_labels,
     module_sizes = module_sizes,
-    module_contrasts = module_res
+    module_contrasts = module_res,
+    module_GO_enrichment = res_go
   )
   saveRDS(results, file.path(out_dir, "module_results.rds"))
   message("WGCNA and functional annotation completed.")
@@ -236,5 +234,4 @@ output_dir <- "results"
 se <- readRDS(file.path(output_dir, "protein_se.rds"))
 wgcna_res <- run_wgcna(se, file.path(output_dir, "protein/WGCNA"), assay_name = "vsn", use_block = TRUE)
 source("visualization.R")
-plot_wgcna(file.path(output_dir, "protein/WGCNA"), plots = "diet")
-plot_wgcna(file.path(output_dir, "protein/WGCNA"), plots = "GO")
+plot_wgcna(wgcna_res, file.path(output_dir, "protein/WGCNA"), plots = c("diet", "GO", "ME"))

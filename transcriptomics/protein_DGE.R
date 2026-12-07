@@ -72,7 +72,7 @@ test_protein <- function(se, tests=protein_tests(se), block=TRUE, min_obs=1) {
 output_dir = "results"
 min_obs = 1
 block = TRUE
-source("visualization.R")
+
 se <- readRDS(file.path(output_dir, "protein_se.rds"))
 if ("vsn" %in% assayNames(se)) stop("Expected the SE saved directly by load_protein().")
 tests <- protein_tests(se)
@@ -83,4 +83,8 @@ ttopList <- extract_ttop(se)
 out <- file.path(output_dir, "protein")
 dir.create(out, recursive=TRUE, showWarnings=FALSE)
 saveRDS(se, file.path(output_dir, "protein_se.rds"))
-plot_volcano(ttopList, file.path(out, "volcano.pdf"))  
+
+se <- readRDS(file.path(output_dir, "protein_se.rds"))
+ttopList <- extract_ttop(se)
+source("visualization.R")
+plot_volcano(ttopList, out, status_col = "imputed", status_labels = c("Annotated", "Bambu")) 
