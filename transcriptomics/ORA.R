@@ -138,9 +138,9 @@ run_ora_analysis <- function(
 
 # main
 output_dir <- "results"
-se <- readRDS(file.path(output_dir, "protein_se.rds"))
+se <- readRDS(file.path(output_dir, "transcript_se.rds"))
 source("utils.R")
 ttopList <- extract_ttop(se)
-res <- run_ora_analysis(ttopList, file.path(output_dir, "protein/ORA"))
+res <- run_ora_analysis(ttopList, file.path(output_dir, "transcript/ORA"))
 source("visualization.R")
-plot_ora(res, file.path(output_dir, "protein/ORA"))
+plot_ora(res, file.path(output_dir, "transcript/ORA"))

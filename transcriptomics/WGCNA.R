@@ -28,7 +28,7 @@ test_wgcna_modules <- function(me_mat, meta, tests, block = FALSE) {
 }
 
 run_wgcna <- function(
-    se, out_dir, assay_name = "logcpm", min_module_size = 30, deep_split = 2, merge_cut = 0.25, soft_power = NULL, 
+    se, out_dir, assay_name = "logcpm", min_module_size = 30, deep_split = 4, merge_cut = 0.25, soft_power = NULL, 
     use_block = FALSE, run_go = TRUE, exclude_regex = "keratin|keratinocyte|epiderm|cornif|skin") {
   
   library(WGCNA)
@@ -58,11 +58,23 @@ run_wgcna <- function(
   meta <- meta[sample_order, , drop = FALSE]
   message("Samples: ", nrow(datExpr), " | Genes: ", ncol(datExpr))
   
+  datExpr_raw <- datExpr
+  if (length(unique(meta$tissue)) > 1) {
+    design_keep <- stats::model.matrix(~ time * diet, data = meta)
+    datExpr_net <- t(limma::removeBatchEffect(
+      t(datExpr_raw),
+      batch = meta$tissue,
+      design = design_keep
+    ))
+  } else {
+    datExpr_net <- datExpr_raw
+  }
+  
   # ======================= 2. Module detection =======================
   if (is.null(soft_power)) {
     powers <- c(1:10, seq(12, 30, 2))
     sft <- pickSoftThreshold(
-      datExpr,
+      datExpr_net,
       powerVector = powers,
       networkType = "signed",
       RsquaredCut = 0.8,
@@ -79,7 +91,7 @@ run_wgcna <- function(
   message("Soft threshold power: ", soft_power)
   
   net <- blockwiseModules(
-    datExpr,
+    datExpr_net,
     power = soft_power,
     networkType = "signed",
     TOMType = "signed",
@@ -93,6 +105,7 @@ run_wgcna <- function(
     randomSeed = 42,
     verbose = 2
   )
+
   
   module_colors <- net$colors
   names(module_colors) <- colnames(datExpr)
@@ -100,7 +113,7 @@ run_wgcna <- function(
   print(table(module_colors))
   
   # ======================= 3. Module eigengenes =======================
-  ME <- moduleEigengenes(datExpr, colors = module_colors, excludeGrey = TRUE, align = "along average")$eigengenes
+  ME <- moduleEigengenes(datExpr_raw, colors = module_colors, excludeGrey = TRUE, align = "along average")$eigengenes
   ME <- orderMEs(ME)
   if (ncol(ME) == 0) {
     stop("No valid co-expression modules identified.")
@@ -141,7 +154,7 @@ run_wgcna <- function(
       if (!nm %in% colnames(ME)) {
         return(NA_real_)
       }
-      cor(datExpr[, i], ME[[nm]])
+      cor(datExpr_raw[, i], ME[[nm]])
     },
     numeric(1)
   )
@@ -229,9 +242,8 @@ run_wgcna <- function(
 }
 
 
-
 output_dir <- "results"
 se <- readRDS(file.path(output_dir, "protein_se.rds"))
-wgcna_res <- run_wgcna(se, file.path(output_dir, "protein/WGCNA"), assay_name = "vsn", use_block = TRUE)
+wgcna_res <- run_wgcna(se, file.path(output_dir, "protein/WGCNA"), assay_name = "vsn", use_block = TRUE, deep_split = 2)
 source("visualization.R")
 plot_wgcna(wgcna_res, file.path(output_dir, "protein/WGCNA"), plots = c("diet", "GO", "ME"))

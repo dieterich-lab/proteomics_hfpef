@@ -44,11 +44,11 @@ run_gsea <- function(ttopList, output_dir, gene_col = "gene_symbol",
 
 source("utils.R")
 output_dir <- "results"
-se <- readRDS(file.path(output_dir, "protein_se.rds"))
+se <- readRDS(file.path(output_dir, "gene_se.rds"))
 ttopList <- extract_ttop(se)
-gseaList <- run_gsea(ttopList, file.path(output_dir, "protein/GSEA"))
-gseaList <- readRDS(file.path(output_dir, "protein/GSEA/gseaList.rds"))
+gseaList <- run_gsea(ttopList, file.path(output_dir, "gene/GSEA"))
+gseaList <- readRDS(file.path(output_dir, "gene/GSEA/gseaList.rds"))
 source("visualization.R")
-plot_gsea(gseaList, file.path(output_dir, "protein/GSEA/heatmap.pdf"))
+plot_gsea(gseaList, file.path(output_dir, "gene/GSEA/heatmap.pdf"))
 
 

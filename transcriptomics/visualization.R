@@ -1,8 +1,9 @@
 
 
 # volcano plot
-plot_volcano <- function(ttopList, out_dir, fc_cut = log2(1.5), fdr_cut = 0.05,
-                         n_label = 10, label_col = "gene_symbol", sublabel_col = NULL,
+plot_volcano <- function(ttopList, out_dir, 
+                         fc_cut = log2(1.5), fdr_cut = 0.05, n_label = 10, 
+                         label_col = "gene_symbol", sublabel_col = NULL,
                          status_col = NULL, status_labels = c("Annotated", "Bambu"),
                          caption = NULL, xlab = expression(log[2]~FC)) {
   library(ggplot2)
@@ -152,11 +153,9 @@ plot_volcano <- function(ttopList, out_dir, fc_cut = log2(1.5), fdr_cut = 0.05,
 }
 
 # gsea plot
-plot_gsea <- function(gseaList, output, fdr_cut = 0.05,
-                      n_pathway = 12, min_contrasts = 2,
-                      jaccard_cut = 0.5,
-                      cluster_method = "complete",
-                      dist_method = "euclidean") {
+plot_gsea <- function(gseaList, output, 
+                      fdr_cut = 0.05, n_pathway = 12, min_contrasts = 2,
+                      jaccard_cut = 0.5, cluster_method = "complete", dist_method = "euclidean") {
   library(ggplot2)
   library(ggdendro)
   library(dplyr)
@@ -252,9 +251,9 @@ plot_gsea <- function(gseaList, output, fdr_cut = 0.05,
   
   # 6. Hierarchical clustering
   mat_df <- h %>%
-    select(ID, tissue, time, NES) %>%
-    unite("col_id", tissue, time, sep = "_") %>%
-    pivot_wider(names_from = col_id, values_from = NES, values_fill = 0)
+    dplyr::select(ID, tissue, time, NES) %>%
+    tidyr::unite("col_id", tissue, time, sep = "_") %>%
+    tidyr::pivot_wider(names_from = col_id, values_from = NES, values_fill = 0)
   
   mat <- as.matrix(mat_df[, -1, drop = FALSE])
   rownames(mat) <- mat_df$ID
@@ -368,7 +367,8 @@ plot_gsea <- function(gseaList, output, fdr_cut = 0.05,
 }
 
 # WGCNA plot
-plot_wgcna <- function(wgcnaList, out_dir, plots = c("GO", "ME"), max_terms = 4L, fdr = 0.05, overlap = 0.5) {
+plot_wgcna <- function(wgcnaList, out_dir, 
+                       plots = c("GO", "ME"), max_terms = 4L, fdr = 0.05, overlap = 0.5) {
   plots <- match.arg(plots, c("GO", "ME", "diet"), several.ok = TRUE)
   meta <- as.data.frame(wgcnaList$metadata)
   me <- as.matrix(wgcnaList$module_eigengenes)
@@ -562,7 +562,8 @@ plot_wgcna <- function(wgcnaList, out_dir, plots = c("GO", "ME"), max_terms = 4L
 
 
 # time course clustering
-plot_time_clusters <- function(timeClusterList, out_dir, top_n = 5L, max_bg_lines = 400L) {
+plot_time_clusters <- function(timeClusterList, out_dir, 
+                               top_n = 5L, max_bg_lines = 400L) {
   library(ggplot2)
   library(patchwork)
   
@@ -731,16 +732,10 @@ plot_time_clusters <- function(timeClusterList, out_dir, top_n = 5L, max_bg_line
 
 
 # ORA plot
-plot_ora <- function(
-    oraResults,
-    out_dir,
-    feature_label = "proteins",
-    n_show_tissue = 12L,
-    n_show_bar = 5L,
-    exclude_regex = NULL,
-    bubble_width = 10,
-    bubble_max_size = 7.5
-) {
+plot_ora <- function(oraResults, out_dir,
+                     feature_label = "proteins", n_show_tissue = 12L,
+                     n_show_bar = 5L, exclude_regex = NULL,
+                     bubble_width = 10, bubble_max_size = 7.5) {
   library(ggplot2)
   if (is.character(oraResults) && length(oraResults) == 1L) oraResults <- readRDS(oraResults)
   dir.create(out_dir, showWarnings = FALSE, recursive = TRUE)
